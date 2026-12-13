@@ -1,91 +1,126 @@
-# Poseidon-Swarm: Tactical Command Cockpit & Simulation Engine
+# Poseidon Swarm
 
-Poseidon-Swarm is a cooperative heterogeneous UAV-USV swarm coordination system designed for autonomous maritime Search and Rescue (SAR) operations in stormy sea states. This repository contains the **Tactical Command Dashboard**, comprising a **FastAPI** simulation/inference backend and a high-fidelity **React.js** HUD client.
+A live control room for searching for people lost at sea with three drones and two rescue boats.
+It is designed for the coast guard officer on watch: take the distress report, launch the search, see what every
+drone sees, follow the radio, redirect any vehicle, and review every mission afterwards.
 
----
+The fleet, the person and the camera pictures are simulated. No real vehicles are connected, and the chart is not
+for navigation.
 
-## 🏗️ System Architecture & AI Pipeline
+![A drone has found the person and two boats are on their way](assets/found.png)
 
-The dashboard functions as the cockpit, communicating with the simulation and inference engine via a 500 ms WebSocket broadcast loop. It integrates three core AI components:
+## Start
 
-1. **Perception (YOLO11s):** Aerial object detection fine-tuned on the SeaDronesSee maritime benchmark, integrated with VisDrone coastal negatives to suppress shore-based false positives ($mAP@50 = 0.790, Recall = 0.813$). Slicing-Aided Hyper Inference (SAHI) is utilized during inference to inspect 4K camera frames in overlapping $960\times960$ patches, preserving small visual signatures of victims in the water.
-2. **Prediction (ONNX Leeway Surrogate):** A regression Multi-Layer Perceptron (MLP) that models leeway wind/current advection physics. It runs at **0.12 ms latency** ($7{,}800\times$ speedup over Monte Carlo simulation) to project the future drift coordinates of the victim over 1, 2, and 5-minute intercept horizons.
-3. **Coordination (MAPPO):** Multi-Agent Proximal Policy Optimization (MAPPO) with a Centralized Critic operating under a Dec-POMDP framework. The model governs path planning for a locked 5-agent fleet (2 Scout UAVs, 1 Spotter UAV, 2 Rescuer USVs) to optimize time-to-detect (TTD) and time-to-rescue (TTR) under severe sea conditions.
+You need Python 3.10+ and, for the first start only, Node.js 20.19+.
 
----
+- **Windows:** double-click `start.bat`
+- **macOS or Linux:** `python3 start.py`
 
-## 📊 Tactical Cockpit Visuals (Light Theme)
+The first start installs what it needs and takes a few minutes. The control room then opens at `http://localhost:8000`.
 
-| **Main Operational Console** | **Mission Configuration Modal** | **Active Swarm Search Overlay** |
-| :---: | :---: | :---: |
-| ![Main HUD Console](assets/dashboard_main.png) | ![Config Panel](assets/dashboard_config.png) | ![Active Swarm Simulation](assets/dashboard_active.png) |
+**New here?** Press **Run the system demo**. It plays one complete rescue, stops at the key moments to explain the
+screen, and lets you give an order yourself.
 
----
+## What's new in version 2
 
-## 🎥 System Demonstration Walkthrough
+Version 1 was the dashboard from the thesis. Version 2 is a rebuild, with a new simulator and new results.
 
-Below is the recording of the dashboard system in action, demonstrating the walkthrough of the **System Guide** tour and a complete simulation loop run at 4x speed (target detection, leeway prediction update, and USV intercept):
+- **A control room instead of a demo screen:** distress reports, drone cameras, radio traffic, alerts that must be
+  acknowledged, orders to any vehicle, and numbered mission reports
+- **Your own coast:** automatic location, live weather read again during the mission, and a sea chart
+- **English, French and Arabic**, day and night displays, and layouts for tablets and phones
+- **A new simulator:** real units, radio that drops messages, battery use, vehicle failures and realistic storms
+- **A new trained search model**, compared with two standard searches on the same 1,500 missions
+- **Safety rules** that overrule every search method, and a button that calls all drones back
+- **A better drift forecast** that corrects itself while a drone follows the person
+- **One-step start**, and it runs without the private models
+- **Fixed from version 1:** the dashboard ran its search model incorrectly, the drift forecast used wrong inputs, and
+  the comparison searches steered the wrong way. The version 1 results should no longer be used
 
-https://github.com/anVSS1/Poseidon-Swarm/raw/main/recordings/mission_recording_1.mp4
+Version 1 is still available under the tag `v1.0.0`.
 
-*(Note: You can play the embedded video below directly on GitHub, or drag-and-drop the local file `recordings/mission_recording_1.mp4` into your GitHub repository description page to upload it.)*
+## What you can do
 
-<video src="recordings/mission_recording_1.mp4" controls width="100%"></video>
+- **Open on your own coast:** the console asks the device where it is, finds the nearest coastal town and loads its
+  chart and live weather. On a moving ship it follows. You can also choose a station by hand
+- **Work with live weather:** it is read again every 10 minutes, also during a mission, and the drift forecast follows
+- **Take a distress report:** what happened, who called, last known position, and how long ago. The search starts
+  where wind and current have carried the person since then
+- **Watch the drone cameras:** the main picture switches to whichever drone sees the person, and freezes when its
+  radio link drops
+- **Follow the radio:** every message between the vehicles, who missed it, and how good each link is
+- **Give orders:** send a drone or boat to a position, and return it to the search plan when you want
+- **See the forecast:** the pink zone is where the person can drift in the next 10 minutes
+- **Handle alerts:** person found, low battery, vehicle lost, radio silence. An alarm stays on every open screen
+  until someone acknowledges it
+- **Work in English, French or Arabic**, by day or with a low-glare night display
+- **Replay and report:** every mission is numbered and saved on your computer, with a printable report and a log file
 
----
+Missions run in real time, or up to 60 times faster.
 
-## 🚀 How to Run Locally
+![The same screen in Arabic with the night display](assets/night.png)
 
-### 1. Backend Setup
-1. Navigate to the backend directory:
-   ```bash
-   cd backend
-   ```
-2. Create and activate a Python virtual environment:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Start the FastAPI server:
-   ```bash
-   python server.py
-   ```
-   *The backend will run on `http://localhost:8000`.*
+## How it works
 
-### 2. Frontend Setup
-1. Navigate to the frontend directory:
-   ```bash
-   cd ../frontend
-   ```
-2. Install npm packages:
-   ```bash
-   npm install
-   ```
-3. Start the Vite development server:
-   ```bash
-   npm run dev
-   ```
-   *The tactical cockpit HUD will be accessible at `http://localhost:5173/`.*
+The search area drifts with the wind and current, because the person does too. Each vehicle knows only what it has
+seen itself or heard by radio. In bad weather, messages get lost and vehicles can fail.
 
----
+The drift forecast combines wind, current and waves. Once a drone is following the person, it is corrected by how
+they actually move. In 15,000 simulated cases the person was inside the forecast zone 90% of the time, which is
+what it is designed for.
 
-## 🔒 Intellectual Property & Models Notice
+Fixed safety rules have the last word over every search method and every order. A drone flies back while its battery
+still covers the way with 15% to spare, or when it has heard nobody for five minutes. The drones keep to different
+heights, the boats stay at least 50 m apart and off the land, and the operator is warned when wind or waves pass the
+vehicles' limits and can call every drone back. In 1,500 simulated missions these rules did not lower the rescue rate.
 
-To protect the core academic and commercial intellectual property of this project, the raw trained weight parameters, checkpoints, and network configurations are git-ignored and excluded from this public release. This includes:
-* PyTorch weights and ONNX formats of the fine-tuned **YOLO11s** model (`models/yolo/`).
-* Checkpoint files of the **MAPPO** policy networks (`models/rl/`).
-* Trained **Drift Predictor MLP** model weights (`models/drift/`).
+There are three ways to search:
 
-### Supervision & Academic Credits
-This research was conducted as part of a Master of Research thesis supervised by:
-* **Supervisor:** Prof. Driss Abada (Faculty of Sciences, Chouaib Doukkali University)
-* **Institution:** Department of Computer Science, Faculty of Science, Chouaib Doukkali University, El Jadida, Morocco.
+| Method | What it does |
+|---|---|
+| Trained model | A neural network for each type of vehicle. Not included, see below |
+| Adaptive search | Each drone heads for the nearest water that has not been searched well |
+| Parallel sweep | Fixed parallel lines, as in a standard search pattern |
 
-### Contact Information
-If you are a researcher, academic evaluator, or prospective collaborator interested in obtaining access to the trained models or evaluation weights, please contact the author directly:
-* **Email:** [contact.me.vnvss@gmail.com](mailto:contact.me.vnvss@gmail.com)
-* **LinkedIn:** [Anass Ouzaouit](https://www.linkedin.com/in/anass-ouzaouit/)
+## Results
+
+<!-- results:start -->
+500 simulated missions per sea and method, the same missions for every method, 40 minutes each. Ranges are 95% intervals. Times are medians over successful missions.
+
+| Sea | Method | Rescued | Median time to find | Median time to rescue |
+|---|---|---|---|---|
+| Calm seas | Trained model | 100% (99–100) | 4.8 min | 6.3 min |
+| Calm seas | Adaptive search | 100% (99–100) | 6.1 min | 6.8 min |
+| Calm seas | Parallel sweep | 99% (97–99) | 6.5 min | 7.2 min |
+| Choppy seas | Trained model | 97% (95–98) | 5.8 min | 7.2 min |
+| Choppy seas | Adaptive search | 97% (95–98) | 8.0 min | 9.2 min |
+| Choppy seas | Parallel sweep | 96% (93–97) | 8.5 min | 9.2 min |
+| Storm | Trained model | 73% (69–76) | 12.2 min | 13.5 min |
+| Storm | Adaptive search | 70% (65–74) | 15.7 min | 17.0 min |
+| Storm | Parallel sweep | 66% (62–70) | 15.8 min | 16.5 min |
+<!-- results:end -->
+
+**Finding people in drone photos.** The detection model scores 0.79 mAP@50 with 81% recall on validation images from the
+same kind of drone footage. It has not been tested on an independent set.
+
+**Forecasting drift.** A forecast 10 minutes ahead is off by 85 m on average from the weather alone, and by 65 m once a
+drone has followed the person for 10 minutes. Both are for simulated drift.
+
+These are simulations, not trials at sea. A real search would face effects that are not modelled here.
+
+## The trained models
+
+The search and detection models are private, so they are not in this repository. The dashboard works without them:
+it uses the adaptive search, and the footage page is switched off. **Contact me for access** on
+[LinkedIn](https://www.linkedin.com/in/anass-ouzaouit/).
+
+You can watch the trained model in the [online demo](https://huggingface.co/spaces/anVSS1/Poseidon-Swarm-Demo).
+
+## Built with
+
+Python, FastAPI, NumPy, React and Leaflet. Chart by [EMODnet Bathymetry](https://emodnet.ec.europa.eu/en/bathymetry),
+buoys and lights by [OpenSeaMap](https://www.openseamap.org), weather by [Open-Meteo](https://open-meteo.com),
+coastal towns by [GeoNames](https://www.geonames.org) (CC BY 4.0).
+
+This project began as a master's thesis by Anass Ouzaouit at Chouaib Doukkali University, El Jadida, and has been
+substantially rebuilt since. The results here replace the ones in the thesis.

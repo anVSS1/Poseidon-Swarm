@@ -1,595 +1,292 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
-import './index.css'
-import 'leaflet/dist/leaflet.css'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { get, post, useRoom } from './api'
+import Alerts from './components/Alerts'
+import Cameras, { Standby } from './components/Cameras'
+import Chart from './components/Chart'
+import Footage from './components/Footage'
+import Guide from './components/Guide'
+import { Ready, Recent, Watch } from './components/Home'
+import MissionBar from './components/MissionBar'
+import NewMission, { Speeds } from './components/NewMission'
+import Past from './components/Past'
+import Radio, { Signal } from './components/Radio'
+import Report from './components/Report'
+import { Comparison, Fleet, Log, Sea, Situation } from './components/Situation'
+import Timeline from './components/Timeline'
+import { clock, download, lat, lng, pad, say } from './format'
+import { show } from './glide'
+import { LANGS, savedLang, setLang, t } from './lang'
+import { usePlace } from './place'
 
-import MissionControl from './components/MissionControl'
-import TacticalMap from './components/TacticalMap'
-import Telemetry from './components/Telemetry'
-import WeatherPanel from './components/WeatherPanel'
-import CommLink from './components/CommLink'
-import VideoFeed from './components/VideoFeed'
-import AlertSystem from './components/AlertSystem'
-import MissionSummary from './components/MissionSummary'
-import HistoryBrowser from './components/HistoryBrowser'
-import TimelineScrubber from './components/TimelineScrubber'
-import GuidedTour from './components/GuidedTour'
-import MissionConfigModal from './components/MissionConfigModal'
-import AIDecisionPanel from './components/AIDecisionPanel'
+const VIEWS = { operations: 'Operations', past: 'Past missions', footage: 'Check footage' }
+const OVER = ['rescued', 'ended', 'stopped']
+const REPLAY_MS = 250
+const waiting = log => log.filter(e => (e.kind === 'alarm' || e.kind === 'warn') && e.ack == null)
 
-const getApiUrl = () => {
-  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
-  return `${window.location.protocol}//${window.location.hostname}:8000`;
-}
+setLang(savedLang())
 
-const getWsUrl = () => {
-  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.hostname}:8000/ws`;
-}
-
-const API_URL = getApiUrl()
-const WS_URL = getWsUrl()
-
-
-// ── Multi-language support ──
-const LANG = {
-  en: {
-    title: 'POSEIDON SWARM',
-    idle: 'IDLE', active: 'ACTIVE', paused: 'PAUSED', finished: 'FINISHED',
-    live: 'LIVE', offline: 'OFFLINE',
-    systemGuide: 'System Guide', replayDb: 'Replay DB',
-    runDemo: 'Run System Demo', deployFleet: 'Deploy FLEET (Live RT)',
-    pause: 'Pause', resume: 'Resume',
-    targetDetected: '⚠️ TARGET DETECTED by Scout!',
-    rescueComplete: '✅ RESCUE COMPLETE — Mission Successful!',
-    latency: 'Latency',
-  },
-  fr: {
-    title: 'POSEIDON ESSAIM',
-    idle: 'INACTIF', active: 'ACTIF', paused: 'EN PAUSE', finished: 'TERMINÉ',
-    live: 'EN DIRECT', offline: 'HORS LIGNE',
-    systemGuide: 'Guide Système', replayDb: 'Rejouer Mission',
-    runDemo: 'Lancer Simulation', deployFleet: 'Déployer FLOTTE (Temps Réel)',
-    pause: 'Pause', resume: 'Reprendre',
-    targetDetected: '⚠️ CIBLE DÉTECTÉE par le Scout !',
-    rescueComplete: '✅ SAUVETAGE RÉUSSI — Mission Accomplie !',
-    latency: 'Latence',
-  },
-  ar: {
-    title: 'بوسيدون سرب',
-    idle: 'خامل', active: 'نشط', paused: 'متوقف', finished: 'منتهي',
-    live: 'مباشر', offline: 'غير متصل',
-    systemGuide: 'دليل النظام', replayDb: 'إعادة المهمة',
-    runDemo: 'تشغيل المحاكاة', deployFleet: 'نشر الأسطول (الوقت الفعلي)',
-    pause: 'إيقاف مؤقت', resume: 'استئناف',
-    targetDetected: '⚠️ تم اكتشاف الهدف!',
-    rescueComplete: '✅ تم الإنقاذ بنجاح!',
-    latency: 'زمن الاستجابة',
+const summarise = frames => {
+  const f = frames.at(-1)
+  return {
+    stage: f.stage, searched_pct: f.searched_pct, found_s: frames.find(x => x.person)?.t ?? null,
+    rescued_s: f.stage === 'rescued' ? f.t : null,
   }
 }
 
-const AGENT_LABELS = {
-  scout_1: 'Scout Alpha',
-  scout_2: 'Scout Bravo',
-  spotter_1: 'Spotter One',
-  rescuer_1: 'Rescuer One',
-  rescuer_2: 'Rescuer Two'
+function beep() {
+  try {
+    const ctx = new AudioContext(), tone = ctx.createOscillator(), vol = ctx.createGain(), at = ctx.currentTime
+    tone.frequency.value = 880
+    ;[[0.12, 0], [0, 0.15], [0.12, 0.3], [0, 0.45]].forEach(([v, d]) => vol.gain.setValueAtTime(v, at + d))
+    tone.connect(vol).connect(ctx.destination)
+    tone.start()
+    tone.stop(at + 0.5)
+    tone.onended = () => ctx.close()
+  } catch { /* no audio device */ }
 }
 
-function App() {
-  const [missionState, setMissionState] = useState(null)
-  const [connected, setConnected] = useState(false)
-  const [toasts, setToasts] = useState([])
-  const [showSummary, setShowSummary] = useState(false)
-  const [selectedAgent, setSelectedAgent] = useState(null)
-  const [simSpeed, setSimSpeed] = useState(1.0)
-  const [lastMissionConfig, setLastMissionConfig] = useState(null)
-  const warnedBatteryAgents = useRef(new Set())
-  const [soundMuted, setSoundMuted] = useState(false)
-  
-  // UI State
-  const [showHistoryBrowser, setShowHistoryBrowser] = useState(false)
-  const [showSystemGuide, setShowSystemGuide] = useState(false)
-  const [showConfigModal, setShowConfigModal] = useState(false)
-  const [expandedVideo, setExpandedVideo] = useState(false)
-  const [sosLocation, setSosLocation] = useState([30.42, -10.00])
-  const [replayHistory, setReplayHistory] = useState(null)
-  const [replayIndex, setReplayIndex] = useState(0)
-  const [replayPlaying, setReplayPlaying] = useState(false)
-  
-  // Theme & Language
-  const [darkMode, setDarkMode] = useState(true)
-  const [lang, setLang] = useState('en')
-  const t = LANG[lang]
-  
-  // Connection Status
-  const [wsLatency, setWsLatency] = useState(null)
-  const lastMsgTime = useRef(Date.now())
-  
-  const wsRef = useRef(null)
-  const prevStatusRef = useRef('idle')
-
-  // Web Audio Context (lazy init)
-  const audioCtx = useRef(null)
-
-  // ── Theme Toggle ──
+function Clock() {
+  const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light')
-  }, [darkMode])
-
-  const initAudio = () => {
-    if (!audioCtx.current) {
-      audioCtx.current = new (window.AudioContext || window.webkitAudioContext)()
-    }
-    if (audioCtx.current.state === 'suspended') {
-      audioCtx.current.resume()
-    }
-  }
-
-  const playSonarPing = useCallback(() => {
-    if (soundMuted || !audioCtx.current) return
-    const ctx = audioCtx.current
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(800, ctx.currentTime)
-    osc.frequency.exponentialRampToValueAtTime(1200, ctx.currentTime + 0.1)
-    
-    gain.gain.setValueAtTime(0, ctx.currentTime)
-    gain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 0.05)
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 1.5)
-    
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 1.5)
-  }, [soundMuted])
-
-  const playAlertSound = useCallback((type) => {
-    if (soundMuted || !audioCtx.current) return
-    const ctx = audioCtx.current
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    
-    if (type === 'critical') {
-      osc.type = 'square'
-      osc.frequency.value = 400
-      gain.gain.setValueAtTime(0.2, ctx.currentTime)
-      gain.gain.setValueAtTime(0, ctx.currentTime + 0.1)
-      gain.gain.setValueAtTime(0.2, ctx.currentTime + 0.2)
-      gain.gain.setValueAtTime(0, ctx.currentTime + 0.3)
-      gain.gain.setValueAtTime(0.2, ctx.currentTime + 0.4)
-      gain.gain.setValueAtTime(0, ctx.currentTime + 0.5)
-      osc.start()
-      osc.stop(ctx.currentTime + 0.6)
-    } else if (type === 'success') {
-      osc.type = 'triangle'
-      osc.frequency.setValueAtTime(440, ctx.currentTime)
-      osc.frequency.setValueAtTime(554, ctx.currentTime + 0.1)
-      osc.frequency.setValueAtTime(659, ctx.currentTime + 0.2)
-      gain.gain.setValueAtTime(0.2, ctx.currentTime)
-      gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.6)
-      osc.start()
-      osc.stop(ctx.currentTime + 0.6)
-    }
-    
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-  }, [soundMuted])
-
-  // Toast helper
-  const addToast = useCallback((message, priority = 'info') => {
-    const id = Date.now()
-    setToasts(prev => [...prev, { id, message, priority }])
-    setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id))
-    }, 4000)
+    const timer = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(timer)
   }, [])
-
-  // WebSocket connection  
-  useEffect(() => {
-    let ws
-    let reconnectTimer
-
-    const connect = () => {
-      ws = new WebSocket(WS_URL)
-
-      ws.onopen = () => {
-        setConnected(true)
-        wsRef.current = ws
-      }
-
-      ws.onmessage = (event) => {
-        // Measure latency
-        const now = Date.now()
-        setWsLatency(now - lastMsgTime.current)
-        lastMsgTime.current = now
-        
-        // If we are in replay mode, ignore live websocket data
-        if (replayHistory) return
-
-        const msg = JSON.parse(event.data)
-        if (msg.type === 'state_update') {
-          setMissionState(prev => {
-            const newState = msg.data
-
-            // Detect events by comparing with previous state
-            if (prev) {
-              if (!prev.stats.ttd && newState.stats.ttd) {
-                addToast(t.targetDetected, 'critical')
-                playAlertSound('critical')
-              }
-              if (!prev.stats.ttr && newState.stats.ttr) {
-                addToast(t.rescueComplete, 'success')
-                playAlertSound('success')
-              }
-              if (prev.mission_status !== 'finished' && newState.mission_status === 'finished') {
-                setTimeout(() => setShowSummary(true), 1500)
-              }
-              Object.keys(newState.agents).forEach(agentId => {
-                if (prev.agents[agentId]?.status !== newState.agents[agentId]?.status) {
-                  const agent = newState.agents[agentId]
-                  if (agent.status === 'pursuing') {
-                    addToast(`🎯 ${agentId.replace('_', ' ').toUpperCase()} dispatched to intercept`, 'warning')
-                  }
-                }
-              })
-              // Battery warnings
-              if (newState.agents) {
-                Object.entries(newState.agents).forEach(([agentId, agent]) => {
-                  if (agent.battery < 20 && !warnedBatteryAgents.current.has(agentId)) {
-                    warnedBatteryAgents.current.add(agentId)
-                    const label = AGENT_LABELS[agentId] || agentId.replace('_', ' ').toUpperCase()
-                    addToast(`⚠️ ${label} battery critical (${agent.battery.toFixed(1)}%)`, 'critical')
-                    playAlertSound('critical')
-                  }
-                })
-              }
-            }
-            return newState
-          })
-        }
-      }
-
-      ws.onclose = () => {
-        setConnected(false)
-        wsRef.current = null
-        reconnectTimer = setTimeout(connect, 3000)
-      }
-
-      ws.onerror = () => {
-        ws.close()
-      }
-    }
-
-    connect()
-
-    return () => {
-      if (ws) ws.close()
-      clearTimeout(reconnectTimer)
-    }
-  }, [addToast])
-
-  // ── Keyboard Shortcuts ──
-  useEffect(() => {
-    const handleKey = (e) => {
-      // Ignore if typing in an input
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
-      
-      const status = missionState?.mission_status
-      
-      if (e.code === 'Space') {
-        e.preventDefault()
-        if (status === 'active') pauseMission()
-        else if (status === 'paused') resumeMission()
-      }
-      if (e.code === 'Escape') {
-        if (showSystemGuide) setShowSystemGuide(false)
-        else if (showHistoryBrowser) setShowHistoryBrowser(false)
-        else if (showConfigModal) setShowConfigModal(false)
-        else if (showSummary) setShowSummary(false)
-      }
-      if (e.code === 'KeyG' && !e.ctrlKey) {
-        if (status === 'idle' || !status) setShowSystemGuide(true)
-      }
-    }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [missionState, showSystemGuide, showHistoryBrowser, showConfigModal, showSummary])
-
-  // API calls
-  const startMission = async (difficulty, useLiveWeather) => {
-    initAudio()
-    // Open the config modal for both 'demo' and 'physical' modes
-    setShowConfigModal(difficulty) // difficulty is either 'demo' or 'physical'
-  }
-
-  const launchMissionWithConfig = async (config) => {
-    initAudio()
-    playSonarPing()
-    warnedBatteryAgents.current.clear()
-    setSimSpeed(1.0)
-    
-    try {
-      const payload = {
-        // If mode is physical, force 'live' difficulty to use live weather
-        difficulty: showConfigModal === 'physical' ? 'live' : (config.difficulty || 'medium'),
-        use_live_weather: showConfigModal === 'physical',
-        blind_search: config.blind_search || false,
-        target_lat: config.target_lat || sosLocation[0],
-        target_lng: config.target_lng || sosLocation[1]
-      }
-      setLastMissionConfig(payload)
-      
-      await fetch(`${API_URL}/api/mission/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      })
-      addToast(`Fleet deployed: ${config.drone_count || 2} scouts, ${config.spotter_count || 1} spotters, ${config.rescuer_count || 2} rescuers`, 'success')
-    } catch (e) {
-      addToast('Failed to connect to backend', 'critical')
-    }
-  }
-
-  const changeSpeed = async (newSpeed) => {
-    try {
-      setSimSpeed(newSpeed)
-      await fetch(`${API_URL}/api/mission/speed`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ speed: newSpeed })
-      })
-      addToast(`Simulation speed set to ${newSpeed}x`, 'info')
-    } catch (e) {
-      addToast('Failed to set simulation speed', 'critical')
-    }
-  }
-
-  const handleRunAgain = async () => {
-    if (lastMissionConfig) {
-      setShowSummary(false)
-      initAudio()
-      playSonarPing()
-      warnedBatteryAgents.current.clear()
-      setSimSpeed(1.0)
-      
-      try {
-        await fetch(`${API_URL}/api/mission/start`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(lastMissionConfig)
-        })
-        addToast('Mission re-launched with previous configuration', 'success')
-      } catch (e) {
-        addToast('Failed to connect to backend', 'critical')
-      }
-    }
-  }
-
-  const pauseMission = async () => {
-    await fetch(`${API_URL}/api/mission/pause`, { method: 'POST' })
-  }
-
-  const resumeMission = async () => {
-    await fetch(`${API_URL}/api/mission/resume`, { method: 'POST' })
-  }
-
-  const abortMission = async () => {
-    setShowSummary(false)
-    await fetch(`${API_URL}/api/mission/abort`, { method: 'POST' })
-  }
-
-  // --- REPLAY LOGIC ---
-  const loadMissionReplay = async (missionId) => {
-    try {
-      addToast(`Loading Mission #${missionId} flight data...`, 'info')
-      const res = await fetch(`${API_URL}/api/history/${missionId}`)
-      const data = await res.json()
-      if (data.history_json) {
-        setReplayHistory(data.history_json)
-        setReplayIndex(0)
-        setMissionState(data.history_json[0])
-        setShowHistoryBrowser(false)
-        setShowSummary(false)
-        addToast(`Mission loaded. Ready for playback.`, 'success')
-      }
-    } catch (e) {
-      addToast('Failed to load mission replay', 'critical')
-    }
-  }
-
-  const exitReplayMode = () => {
-    setReplayHistory(null)
-    setReplayPlaying(false)
-    setMissionState(null)
-    addToast('Exited Replay Mode. Back to live telemetry.', 'info')
-  }
-
-  useEffect(() => {
-    let interval
-    if (replayHistory && replayPlaying) {
-      interval = setInterval(() => {
-        setReplayIndex(prev => {
-          const next = prev + 1
-          if (next >= replayHistory.length) {
-            setReplayPlaying(false)
-            return prev
-          }
-          setMissionState(replayHistory[next])
-          return next
-        })
-      }, 500)
-    }
-    return () => clearInterval(interval)
-  }, [replayHistory, replayPlaying])
-
-  const handleScrub = (idx) => {
-    if (replayHistory) {
-      setReplayIndex(idx)
-      setMissionState(replayHistory[idx])
-    }
-  }
-  // ----------------------
-
+  const hms = (h, m, s) => [h, m, s].map(v => pad(v)).join(':')
   return (
-    <div className={`app-layout ${!darkMode ? 'light-theme' : ''}`}>
-      <MissionControl
-        state={missionState}
-        connected={connected && !replayHistory}
-        onStart={startMission}
-        onPause={pauseMission}
-        onResume={resumeMission}
-        onAbort={abortMission}
-        onOpenHistory={() => setShowHistoryBrowser(true)}
-        onOpenGuide={() => setShowSystemGuide(true)}
-        lang={lang}
-        t={t}
-        darkMode={darkMode}
-        onToggleDark={() => setDarkMode(!darkMode)}
-        onChangeLang={setLang}
-        wsLatency={wsLatency}
-        speed={simSpeed}
-        onChangeSpeed={changeSpeed}
-        soundMuted={soundMuted}
-        onToggleSound={() => setSoundMuted(!soundMuted)}
-      />
-
-      <div className="main-content">
-        <div className="panel panel-weather">
-          <WeatherPanel weather={missionState?.weather} />
-        </div>
-
-        <div className={`panel panel-map ${missionState?.stats?.ttd ? 'glow-critical' : missionState?.mission_status === 'active' ? 'glow-active' : ''}`}>
-          <TacticalMap
-            agents={missionState?.agents}
-            piw={missionState?.piw}
-            selectedAgent={selectedAgent}
-            onSelectAgent={setSelectedAgent}
-            sosLocation={sosLocation}
-            setSosLocation={setSosLocation}
-            isIdle={!missionState || missionState.mission_status === 'idle'}
-            driftTrajectory={missionState?.drift_trajectory}
-            gridCenter={missionState?.grid_center}
-          />
-        </div>
-
-        <div className={`panel panel-telemetry ${missionState?.mission_status === 'active' ? 'glow-active' : ''}`}>
-          <Telemetry
-            stats={missionState?.stats}
-            agents={missionState?.agents}
-            missionStatus={missionState?.mission_status}
-            timeStep={missionState?.time_step}
-            selectedAgent={selectedAgent}
-            onSelectAgent={setSelectedAgent}
-          />
-        </div>
-
-        <div className={`panel panel-video ${missionState?.stats?.ttd ? 'glow-critical' : ''}`}>
-          <VideoFeed
-            selectedAgentId={selectedAgent}
-            agents={missionState?.agents}
-            piw={missionState?.piw}
-            onExpand={() => setExpandedVideo(true)}
-          />
-        </div>
-
-        <div className="panel panel-commlink">
-          {replayHistory && (
-            <TimelineScrubber 
-              historyLength={replayHistory.length}
-              currentIndex={replayIndex}
-              onIndexChange={handleScrub}
-              isPlaying={replayPlaying}
-              onTogglePlay={() => setReplayPlaying(!replayPlaying)}
-              onExit={exitReplayMode}
-            />
-          )}
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            <CommLink logs={missionState?.logs} />
-          </div>
-        </div>
-        
-        {/* AI Decision Panel (bottom-right corner overlay) */}
-        {missionState && missionState.mission_status === 'active' && (
-          <div className="panel panel-ai-decisions">
-            <AIDecisionPanel
-              logs={missionState?.logs}
-              agents={missionState?.agents}
-              selectedAgent={selectedAgent}
-            />
-          </div>
-        )}
-      </div>
-
-      <AlertSystem toasts={toasts} />
-
-      {showHistoryBrowser && (
-        <HistoryBrowser 
-          apiUrl={API_URL}
-          onClose={() => setShowHistoryBrowser(false)}
-          onSelectMission={loadMissionReplay}
-        />
-      )}
-
-      {showSystemGuide && (
-        <GuidedTour onClose={() => setShowSystemGuide(false)} lang={lang} t={t} />
-      )}
-
-      {showConfigModal && (
-        <MissionConfigModal
-          sosLocation={sosLocation}
-          onClose={() => setShowConfigModal(false)}
-          onConfirm={launchMissionWithConfig}
-          mode={showConfigModal}
-        />
-      )}
-
-      {showSummary && missionState && !replayHistory && (
-        <MissionSummary
-          stats={missionState.stats}
-          weather={missionState.weather}
-          difficulty={missionState.difficulty}
-          agents={missionState.agents}
-          onRunAgain={lastMissionConfig ? handleRunAgain : null}
-          onClose={() => setShowSummary(false)}
-        />
-      )}
-
-      {expandedVideo && (
-        <div className="video-modal-overlay" onClick={() => setExpandedVideo(false)}>
-          <div className="video-modal-content" onClick={e => e.stopPropagation()}>
-            <button className="video-modal-close" onClick={() => setExpandedVideo(false)}>✕ CLOSE</button>
-            <VideoFeed
-              selectedAgentId={selectedAgent}
-              agents={missionState?.agents}
-              piw={missionState?.piw}
-              isExpanded={true}
-            />
-          </div>
-        </div>
-      )}
-
-      {!connected && !replayHistory && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(6, 10, 20, 0.85)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 99999,
-          gap: 16
-        }}>
-          <div className="sos-pulse-marker" style={{ width: 48, height: 48, position: 'relative', margin: '0 auto' }}></div>
-          <h3 style={{ color: 'var(--cyan-300)', fontWeight: 600, letterSpacing: '1px', fontSize: '16px', marginTop: '10px' }}>ESTABLISHING SWARM UPLINK...</h3>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 12 }}>Connecting to Poseidon AI Simulation Engine on port 8000</p>
-        </div>
-      )}
-    </div>
+    <span className="clocks num" dir="ltr">
+      <time>{hms(now.getHours(), now.getMinutes(), now.getSeconds())}</time>
+      <time className="soft">{hms(now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds())} UTC</time>
+    </span>
   )
 }
 
-export default App
+export default function App() {
+  const { online, room, frames: liveFrames, run } = useRoom()
+  const [lang, setLanguage] = useState(() => document.documentElement.lang)
+  const [view, setView] = useState('operations')
+  const [night, setNight] = useState(() => localStorage.night ? localStorage.night === '1' : matchMedia('(prefers-color-scheme: dark)').matches)
+  const [sound, setSound] = useState(() => localStorage.sound !== '0')
+  const [system, setSystem] = useState(null)
+  const [error, fail] = useState(null)
+  const place = usePlace(online)
+  const station = place.station
+  const [reporting, setReporting] = useState(false)
+  const [draft, setDraft] = useState(null)
+  const [text, setText] = useState({ lat: '', lng: '' })
+  const [closed, setClosed] = useState(true)       // a finished mission is not shown
+  const [replay, setReplay] = useState(null)
+  const [at, setAt] = useState(null)               // null follows the newest frame
+  const [playing, setPlaying] = useState(false)
+  const [selected, setSelected] = useState(null)
+  const [picking, setPicking] = useState(false)
+  const [tab, setTab] = useState('radio')
+  const [hideGuide, setHideGuide] = useState(false)
+  const [confirmEnd, setConfirmEnd] = useState(false)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = night ? 'night' : 'day'
+    localStorage.night = night ? '1' : '0'
+  }, [night])
+  useEffect(() => { localStorage.sound = sound ? '1' : '0' }, [sound])
+  useEffect(() => { if (online) get('/api/system').then(setSystem).catch(() => {}) }, [online])
+  useEffect(() => { document.title = `${t('Poseidon Swarm control room')}` }, [lang])
+
+  // A new mission started, here or on another console: show it.
+  const [seenRun, setSeenRun] = useState(0)
+  if (run !== seenRun) {
+    setSeenRun(run)
+    setReplay(null); setAt(null); setPlaying(false); setClosed(false); setHideGuide(false); setReporting(false)
+    setSelected(null); setPicking(false); setConfirmEnd(false); setView('operations'); setTab('radio')
+  }
+
+  const active = !!room && room.type !== 'idle' && liveFrames.length > 0
+  const running = active && !OVER.includes(room.frame.stage)
+  if (running && closed) setClosed(false)
+  const ex = useMemo(() => {
+    if (replay) return { ...replay, drift: replay.frames.at(-1).drift }
+    if (!active || (closed && !running)) return null
+    return {
+      frames: liveFrames, log: room.log, weather: room.weather, datum: room.datum, method: room.frame.method, report: room.report,
+      comparison: room.comparison, summary: summarise(liveFrames), drift: room.frame.drift, demo: room.demo,
+    }
+  }, [replay, active, closed, running, room, liveFrames])
+  const live = running && !replay
+  const frames = ex?.frames
+  const count = frames?.length ?? 0
+  const index = at == null ? count - 1 : Math.min(at, count - 1)
+  const frame = frames?.[index] ?? null
+  const shown = useMemo(() => frames?.slice(0, index + 1) ?? [], [frames, index])
+  const atEnd = !!ex && !live && index === count - 1
+  if (playing && atEnd) setPlaying(false)
+
+  const newest = live && at == null, speed = room?.speed ?? 1, moving = newest && !room?.paused
+  useEffect(() => { if (frame) show(frame, newest ? 10_000 / speed : REPLAY_MS, moving) }, [frame, newest, speed, moving])
+
+  useEffect(() => {
+    if (!playing) return
+    const timer = setInterval(() => setAt(i => (i ?? 0) + 1), REPLAY_MS)
+    return () => clearInterval(timer)
+  }, [playing])
+
+  const open = ex && !replay ? waiting(room.log) : []
+  const alarms = open.filter(e => e.kind === 'alarm')
+  const ringing = sound && alarms.length > 0
+  useEffect(() => {
+    if (!ringing) return
+    beep()
+    const timer = setInterval(beep, 8000)
+    return () => clearInterval(timer)
+  }, [ringing, alarms.length])
+
+  const act = useCallback(async (path, data) => {
+    fail(null)
+    try { await post(path, data); return true } catch (e) { fail(e.message); return false }
+  }, [])
+  const control = (action, extra) => act('/api/control', { action, ...extra })
+  const toggle = () => control(room.paused ? 'resume' : 'pause')
+  const acknowledge = entries => act('/api/ack', { entries })
+
+  useEffect(() => {
+    const key = e => {
+      if (e.key === 'Escape') { setPicking(false); setConfirmEnd(false) }
+      if (e.key === ' ' && live && !e.target.closest('button,input,select,textarea,summary,a,[role=application]')) { e.preventDefault(); toggle() }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+
+  const mark = (a, b) => {
+    const w = ((b + 540) % 360) - 180
+    setDraft([a, w])
+    setText({ lat: lat(a), lng: lng(w) })
+  }
+  const pick = async (a, b) => {
+    if (!ex) return mark(a, b)
+    if (await act('/api/order', { agent: selected, lat: a, lng: b })) setPicking(false)
+  }
+  const speak = code => { setLang(code); setLanguage(code); fail(null) }
+  const choose = id => { setSelected(id); setPicking(false) }
+  const close = () => { setReplay(null); setAt(null); setPlaying(false); setClosed(true); setSelected(null) }
+  const play = () => { if (!playing && atEnd) setAt(0); setPlaying(!playing) }
+  const openPast = r => { setReplay(r); setAt(0); setPlaying(true); setSelected(null); setPicking(false); setReporting(false); setView('operations') }
+  const saveLog = () => download(`${ex.report?.reference ?? 'mission'}-log.csv`, '﻿' + [[t('Time'), t('Type'), t('Event')],
+    ...ex.log.map(e => [clock(e.t), e.kind, say(e)])].map(r => r.map(v => `"${v.replaceAll('"', '""')}"`).join(',')).join('\r\n'), 'text/csv')
+  const name = frame?.agents.find(a => a.id === selected)?.name
+  const guide = ex && !replay && !hideGuide ? room.guide : null
+  const tabs = { radio: t('Radio'), signal: t('Signal'), alerts: t('Alerts'), log: t('Log') }
+
+  return (
+    <>
+      <div className="app">
+        <header>
+          <strong className="brand">Poseidon Swarm</strong>
+          <nav aria-label={t('Main')}>
+            {Object.entries(VIEWS).map(([k, n]) => (
+              <button key={k} aria-current={view === k ? 'page' : undefined} onClick={() => { setView(k); fail(null) }}>{t(n)}</button>
+            ))}
+          </nav>
+          <span className="tag" title={t('No real vehicles are connected, so the fleet and the person are simulated.')}>
+            {replay ? t('Replay') : ex?.demo ? t('Demo') : t('Simulated fleet')}</span>
+          <span className={`status${online ? '' : ' bad'}`} role="status">{online ? t('Connected') : t('No connection, retrying')}</span>
+          <Clock />
+          <button className="btn" onClick={() => setSound(!sound)}>{sound ? t('Mute alarms') : t('Unmute alarms')}</button>
+          <button className="btn" onClick={() => setNight(!night)}>{night ? t('Day display') : t('Night display')}</button>
+          <select className="lang" aria-label={t('Language')} value={lang} onChange={e => speak(e.target.value)}>
+            {Object.entries(LANGS).map(([k, n]) => <option key={k} value={k} lang={k}>{n}</option>)}
+          </select>
+        </header>
+
+        {alarms.length > 0 && (
+          <div className="notice alarmbar" role="alert">
+            <time className="num">{clock(alarms.at(-1).t)}</time><b>{say(alarms.at(-1))}</b>
+            {alarms.length > 1 && <span>{t('{n} more under Alerts', { n: alarms.length - 1 })}</span>}
+            <button className="btn" onClick={() => acknowledge(room.log.flatMap((e, i) => (e.kind === 'alarm' ? [i] : [])))}>{t('Acknowledge')}</button>
+          </div>
+        )}
+        {error && (
+          <div className="notice errorbar" role="alert"><span>{error}</span><button className="btn" onClick={() => fail(null)}>{t('Close')}</button></div>
+        )}
+
+        {view === 'past' && <Past fail={fail} onOpen={openPast} />}
+        {view === 'footage' && <Footage system={system} fail={fail} />}
+        {/* Kept alive while another page is open, so the chart stays where the operator left it. */}
+        <main className="ops" hidden={view !== 'operations'}>
+          <aside key={ex ? 'mission' : reporting ? 'report' : 'watch'} className="situation" aria-label={t('Situation')}>
+            {!ex && !reporting && <Watch place={place} fail={fail} onReport={() => { if (station) mark(...station.sea); setReporting(true) }} />}
+            {!ex && reporting && (
+              <NewMission system={system} draft={draft} setDraft={setDraft} text={text} setText={setText} fail={fail} onCancel={() => setReporting(false)} />
+            )}
+            {ex && (
+              <>
+                <Situation frame={frame} datum={ex.datum} report={ex.report} />
+                {atEnd && (
+                  <section className="actions">
+                    <button className="btn main" onClick={close}>{t('Close mission')}</button>
+                    <button className="btn" onClick={() => print()}>{t('Print report')}</button>
+                    <button className="btn" onClick={saveLog}>{t('Save log')}</button>
+                  </section>
+                )}
+                {atEnd && <Comparison summary={ex.summary} comparison={ex.comparison} method={ex.method} />}
+                <Fleet frame={frame} selected={selected} onSelect={choose} live={newest}
+                  picking={picking} setPicking={setPicking} onRelease={() => act('/api/order', { agent: selected })} onRecall={agent => act('/api/recall', { agent })} />
+                <Sea weather={ex.weather} />
+              </>
+            )}
+          </aside>
+
+          <div className="stage">
+            {ex && <MissionBar frame={frame} report={ex.report} />}
+            {guide && (
+              <Guide step={guide} onNext={() => guide === 'end' ? close() : control('resume')}
+                onClose={() => guide === 'end' ? setHideGuide(true) : control('end')} />
+            )}
+            <div className="sea">
+              <Chart frame={frame} frames={shown} datum={ex?.datum} draft={!ex && reporting ? draft : null} night={night} lang={lang}
+                station={ex ? null : station} here={place.fix?.at} picking={(!ex && reporting) || picking} onPick={pick} selected={selected} onSelect={choose}
+                hint={picking ? t('Click inside the search area to send {who} there. Press Esc to cancel.', { who: name }) : null} />
+            </div>
+          </div>
+
+          <aside className="feeds" aria-label={t('Cameras and radio')}>
+            {!ex ? <><Standby /><Ready /><Recent fail={fail} onOpen={openPast} onAll={() => setView('past')} /></> : (
+              <>
+                <Cameras frame={frame} weather={ex.weather} onSelect={choose} />
+                <div className="tabs" role="tablist">
+                  {Object.entries(tabs).map(([k, n]) => (
+                    <button key={k} role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls="feed" onClick={() => setTab(k)}>
+                      {n}{k === 'alerts' && open.length > 0 && <em className="num">{open.length}</em>}
+                    </button>
+                  ))}
+                </div>
+                <div className="feed" role="tabpanel" id="feed" aria-labelledby={`tab-${tab}`}>
+                  {tab === 'radio' && <Radio frame={frame} frames={shown} />}
+                  {tab === 'signal' && <Signal frame={frame} />}
+                  {tab === 'alerts' && <Alerts log={ex.log} until={frame.t} live={!replay} onAck={acknowledge} />}
+                  {tab === 'log' && <Log log={ex.log} until={frame.t} />}
+                </div>
+              </>
+            )}
+          </aside>
+
+          {ex && (
+            <footer>
+              {live ? <button className="btn play" onClick={toggle}>{room.paused ? t('Resume') : t('Pause')}</button>
+                : <button className="btn play" onClick={play}>{playing ? t('Stop') : t('Replay')}</button>}
+              <Timeline frames={frames} log={ex.log} at={at} live={live} onSeek={i => { setAt(i); setPlaying(false) }} />
+              {live && at != null && <button className="btn main" onClick={() => setAt(null)}>{t('Back to now')}</button>}
+              {live && <span className="speed"><span className="soft">{t('Simulation speed')}</span><Speeds value={room.speed} onChange={s => control('speed', { speed: s })} /></span>}
+              {live && !confirmEnd && <button className="btn" onClick={() => setConfirmEnd(true)}>{t('End mission')}</button>}
+              {live && confirmEnd && (
+                <span className="actions">
+                  <button className="btn danger" onClick={() => control('end')}>{t('End it now')}</button>
+                  <button className="btn" onClick={() => setConfirmEnd(false)}>{t('Keep going')}</button>
+                </span>
+              )}
+            </footer>
+          )}
+        </main>
+      </div>
+      {atEnd && <Report ex={ex} />}
+    </>
+  )
+}

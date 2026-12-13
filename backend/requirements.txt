@@ -1,14 +1,10 @@
 fastapi
 uvicorn
 websockets
+python-multipart
 pydantic
-global-land-mask
 numpy
-onnxruntime
-torch
-torchvision
-ultralytics
-opencv-python-headless
-pillow
-requests
-scipy
+global-land-mask
+
+# Only for checking drone footage with the detection model:
+#   pip install ultralytics opencv-python-headless
