@@ -183,7 +183,7 @@
  "Person found. {who} arrives in {time}": "Personne trouvée. Arrivée de {who} dans {time}",
  "Person found. Waiting for a boat to receive the position": "Personne trouvée. En attente qu’une vedette reçoive la position",
  "Last seen {time} ago. The marker is where the drift forecast puts them now.": "Vue il y a {time}. Le repère indique où la prévision de dérive la place maintenant.",
- "A drone has the person in sight and keeps the position up to date.": "Un drone garde la personne en vue et met la position à jour.",
+ "A drone is staying with the person and saw them in the last 20 seconds.": "Un drone reste auprès de la personne et l'a vue dans les 20 dernières secondes.",
  "Searching, {n}% covered": "Recherche, {n} % couverts",
  "Drones searching: {n}. The boats stand by until someone is found.": "Drones en recherche : {n}. Les vedettes attendent qu’une personne soit trouvée.",
  "No drones left in service.": "Plus aucun drone en service.",
@@ -361,5 +361,7 @@
  "Height": "Hauteur",
  "Call back": "Rappeler",
  "Call all drones back": "Rappeler tous les drones",
- "Yes, call back": "Oui, rappeler"
+ "Yes, call back": "Oui, rappeler",
+ "The person has been out of sight for a minute. The drones are searching around the last position.": "La personne est hors de vue depuis une minute. Les drones cherchent autour de la dernière position.",
+ "The person is in sight again.": "La personne est de nouveau en vue."
 }

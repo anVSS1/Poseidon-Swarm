@@ -9,6 +9,8 @@ search method:
    heard a teammate. After five, a drone flies back.
 3. Distance: the two boats never come closer than 50 m to each other, and never go ashore.
    The drones cannot meet because each one keeps its own height.
+
+`keep_in_sight` comes before them: it makes two drones stay with the person once found.
 """
 import numpy as np
 
@@ -18,7 +20,40 @@ RESERVE = 0.15                  # battery that must be left on landing
 LOST_S, GIVE_UP_S = 120, 300
 BOAT_GAP = 0.5                  # cells, 50 m
 HEIGHT_M = (120, 100, 60, 0, 0)
+LOOK_AROUND = 2                 # steps without seeing the person before searching around
+WATCHERS = 2                    # drones that stay with the person once found
 MAX_WIND, MAX_WAVE = 15.0, 4.0  # m/s for the drones, m for the boats: warn the operator
+
+
+def keep_in_sight(world, proposed, away=False):
+    """Once a drone knows where the person is, the two nearest drones go there and stay.
+
+    The second one covers for the first if waves hide the person or it has to leave. Each
+    drone decides alone, from its own fix and where it last heard the others. Drones that
+    are `away` (ordered elsewhere, flying back) do not count. Returns the moves and who watches.
+    """
+    act, drones = np.array(proposed), np.flatnonzero(UAV)
+    away = np.broadcast_to(away, act.shape) | ~world.alive
+    watching = np.zeros(act.shape, bool)
+    for a in drones:
+        to_fix = world.fix[:, a] - world.pos[:, a]
+        far = np.linalg.norm(to_fix, axis=-1)
+        nearer = np.zeros(world.n, int)
+        for b in drones[drones != a]:
+            theirs = np.linalg.norm(world.seen_pos[:, a, b] - world.fix[:, a], axis=-1)
+            recent = world.t - world.seen_t[:, a, b] <= LOST_S / STEP_S
+            nearer += recent & ~away[:, b] & ((theirs < far) | ((theirs == far) & (b < a)))
+        on = watching[:, a] = (world.fix_t[:, a] >= 0) & ~away[:, a] & (nearer < WATCHERS)
+        sight = world._sight[:, a]
+        # Not seen for a while: look around the last position instead of hovering over it.
+        lost, turn = world.t - world.fix_t[:, a], (world.t + 4 * a) % 8
+        around = DIRECTIONS[turn] * (np.clip(0.1 * lost, 0, 1.5) * np.maximum(sight, 0.5))[:, None]
+        goal = np.where((lost >= LOOK_AROUND)[:, None], to_fix + around, to_fix)
+        there = (lost < LOOK_AROUND) & (far < np.maximum(0.6 * sight, 0.5))
+        act[:, a] = np.where(on, np.where(there, HOLD, steer(goal)), act[:, a])
+    # The third drone waits in reserve, and searches again if the person stays lost.
+    spare = UAV & ~watching & ~away & (world.fix_t >= 0) & (world.t[:, None] - world.fix_t < LOST_S / STEP_S)
+    return np.where(spare, HOLD, act), watching
 
 
 def _closest(a0, a1, b0, b1):
@@ -90,7 +125,7 @@ class Safety:
 
 
 class WithSafety:
-    """Any search method with the rules on top, for scoring."""
+    """Any search method with every rule on top, as the dashboard flies it. For scoring."""
 
     def __init__(self, search):
         self.search = search
@@ -100,4 +135,5 @@ class WithSafety:
         self.rules = Safety(world)
 
     def act(self, world):
-        return self.rules.check(world, self.search.act(world))
+        act, _ = keep_in_sight(world, self.search.act(world), self.rules.returning)
+        return self.rules.check(world, act)

@@ -183,7 +183,7 @@
  "Person found. {who} arrives in {time}": "عُثر على الشخص. وصول {who} خلال {time}",
  "Person found. Waiting for a boat to receive the position": "عُثر على الشخص. بانتظار أن يستلم زورق الموقع",
  "Last seen {time} ago. The marker is where the drift forecast puts them now.": "آخر مشاهدة قبل {time}. تشير العلامة إلى موقعه الآن وفق توقع الانجراف.",
- "A drone has the person in sight and keeps the position up to date.": "تُبقي طائرة الشخص في مرمى النظر وتحدّث موقعه.",
+ "A drone is staying with the person and saw them in the last 20 seconds.": "تبقى طائرة قرب الشخص وقد رأته خلال آخر 20 ثانية.",
  "Searching, {n}% covered": "جارٍ البحث، غُطي {n}%",
  "Drones searching: {n}. The boats stand by until someone is found.": "الطائرات الباحثة: {n}. ينتظر الزورقان حتى يُعثر على الشخص.",
  "No drones left in service.": "لم تبق أي طائرة في الخدمة.",
@@ -361,5 +361,7 @@
  "Height": "الارتفاع",
  "Call back": "استدعاء",
  "Call all drones back": "استدعاء كل الطائرات",
- "Yes, call back": "نعم، استدعاء"
+ "Yes, call back": "نعم، استدعاء",
+ "The person has been out of sight for a minute. The drones are searching around the last position.": "الشخص خارج مرمى النظر منذ دقيقة. تبحث الطائرات حول آخر موقع.",
+ "The person is in sight again.": "الشخص في مرمى النظر من جديد."
 }

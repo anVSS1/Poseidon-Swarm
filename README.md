@@ -21,6 +21,14 @@ The first start installs what it needs and takes a few minutes. The control room
 **New here?** Press **Run the system demo**. It plays one complete rescue, stops at the key moments to explain the
 screen, and lets you give an order yourself.
 
+## What's new in version 2.1
+
+- **Two drones stay with the person once found.** Before this, the drones passed the position on and kept moving, so
+  the person was in view only a small part of the time, although the screen suggested otherwise. The two nearest drones
+  now hold over them, and circle the last position if waves hide them. The third waits in reserve
+- **The screen says when the person was last seen**, and warns after a minute without a sighting
+- **The results were measured again** with this rule and the safety rules switched on, as the control room runs them
+
 ## What's new in version 2
 
 Version 1 was the dashboard from the thesis. Version 2 is a rebuild, with a new simulator and new results.
@@ -65,6 +73,9 @@ Missions run in real time, or up to 60 times faster.
 The search area drifts with the wind and current, because the person does too. Each vehicle knows only what it has
 seen itself or heard by radio. In bad weather, messages get lost and vehicles can fail.
 
+Once a drone finds the person, the two nearest drones stay with them and the third waits in reserve. If the person is
+lost for two minutes, it searches again. Both boats head for where the person is drifting.
+
 The drift forecast combines wind, current and waves. Once a drone is following the person, it is corrected by how
 they actually move. In 15,000 simulated cases the person was inside the forecast zone 90% of the time, which is
 what it is designed for.
@@ -89,15 +100,15 @@ There are three ways to search:
 
 | Sea | Method | Rescued | Median time to find | Median time to rescue |
 |---|---|---|---|---|
-| Calm seas | Trained model | 100% (99–100) | 4.8 min | 6.3 min |
+| Calm seas | Trained model | 100% (99–100) | 4.8 min | 6.2 min |
 | Calm seas | Adaptive search | 100% (99–100) | 6.1 min | 6.8 min |
-| Calm seas | Parallel sweep | 99% (97–99) | 6.5 min | 7.2 min |
+| Calm seas | Parallel sweep | 99% (98–100) | 6.5 min | 7.2 min |
 | Choppy seas | Trained model | 97% (95–98) | 5.8 min | 7.2 min |
-| Choppy seas | Adaptive search | 97% (95–98) | 8.0 min | 9.2 min |
-| Choppy seas | Parallel sweep | 96% (93–97) | 8.5 min | 9.2 min |
-| Storm | Trained model | 73% (69–76) | 12.2 min | 13.5 min |
-| Storm | Adaptive search | 70% (65–74) | 15.7 min | 17.0 min |
-| Storm | Parallel sweep | 66% (62–70) | 15.8 min | 16.5 min |
+| Choppy seas | Adaptive search | 97% (95–98) | 8.0 min | 9.0 min |
+| Choppy seas | Parallel sweep | 96% (94–98) | 8.5 min | 9.2 min |
+| Storm | Trained model | 74% (70–78) | 12.2 min | 13.7 min |
+| Storm | Adaptive search | 70% (66–74) | 15.5 min | 16.7 min |
+| Storm | Parallel sweep | 66% (62–70) | 15.7 min | 16.5 min |
 <!-- results:end -->
 
 **Finding people in drone photos.** The detection model scores 0.79 mAP@50 with 81% recall on validation images from the

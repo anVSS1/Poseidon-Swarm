@@ -14,7 +14,7 @@ import os
 import numpy as np
 
 from drift import blend, formula_variance, observed_velocity, radius_90, stokes_speed
-from safety import HEIGHT_M, MAX_WAVE, MAX_WIND, Safety
+from safety import HEIGHT_M, MAX_WAVE, MAX_WIND, Safety, keep_in_sight
 from sar_world import AGENTS, BOAT, CELL_M, GRID, MAX_STEPS, ROLES, STEP_S, UAV, SARWorld, steer
 from search_patterns import Greedy, Sweep
 
@@ -83,6 +83,7 @@ class Mission:
         self.safety = Safety(w, self.ashore)
         self.heading = [0, 0, 0, 180, 180]
         self.actions = np.full((1, 5), 8)
+        self.watching = np.zeros(5, bool)      # drones staying with the person
         self.orders = {}
         self.log, self.stage, self.alerts = [], "searching", set()
         self.sightings = []      # (seconds, metres east and north of the last known position)
@@ -250,7 +251,9 @@ class Mission:
         if self.finished:
             return
         w = self.world
-        act = self.search.act(w)
+        away = self.safety.returning | self.safety.recalled | np.isin(np.arange(5), list(self.orders))
+        act, watching = keep_in_sight(w, self.search.act(w), away)
+        self.watching = watching[0]
         for a, (lat, lng) in self.orders.items():
             act[0, a] = steer(self.to_cell(lat, lng) - w.pos[0, a])
         alive, before, going = w.alive[0].copy(), w.fix_t[0].copy(), self.safety.returning[0].copy()
@@ -285,6 +288,14 @@ class Mission:
             self.stage = "found"
             a = int(np.argmax(w.fix_t[0]))
             self.note("alarm", "{who} found the person after {time}.", a, time=clock(self.seconds))
+        if self.stage == "found" and self.sightings:
+            unseen = self.seconds - self.sightings[-1][0]
+            if unseen >= 60 and "unseen" not in self.alerts:
+                self.alerts.add("unseen")
+                self.note("warn", "The person has been out of sight for a minute. The drones are searching around the last position.")
+            elif unseen == 0 and "unseen" in self.alerts:
+                self.alerts.discard("unseen")
+                self.note("info", "The person is in sight again.")
         for a in np.flatnonzero(BOAT):
             if before[a] < 0 <= w.fix_t[0, a]:
                 self.note("info", "{who} received the position and is on its way.", int(a))
@@ -337,6 +348,8 @@ class Mission:
             if BOAT[a]:
                 return "On its way to the person"
             near = np.linalg.norm(w.fix[0, a] - w.pos[0, a]) < 3
+            if not self.watching[a] and not (near and w.fix_t[0, a] == w.t[0]):
+                return "Standing by" if self.actions[0, a] == 8 else "Searching"
             return "Tracking the person" if near else "Flying to the person"
         if BOAT[a]:
             return "Standing by"

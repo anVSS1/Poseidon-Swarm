@@ -14,8 +14,8 @@ function headline(f) {
     return [
       boat ? t('Person found. {who} arrives in {time}', { who: boat.name, time: minutes(boat.eta_s) })
         : t('Person found. Waiting for a boat to receive the position'),
-      f.person?.age_s > 60 ? t('Last seen {time} ago. The marker is where the drift forecast puts them now.', { time: clock(f.person.age_s) })
-        : t('A drone has the person in sight and keeps the position up to date.'),
+      f.person?.age_s > 20 ? t('Last seen {time} ago. The marker is where the drift forecast puts them now.', { time: clock(f.person.age_s) })
+        : t('A drone is staying with the person and saw them in the last 20 seconds.'),
     ]
   }
   const up = f.agents.filter(a => a.role !== 'rescuer' && a.in_service).length

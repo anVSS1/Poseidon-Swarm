@@ -50,7 +50,7 @@ def _read(data, ext):
         os.remove(path)
 
 
-def detect(data, filename, confidence=0.25):
+def detect(data, filename, confidence=0.25, device="cpu"):
     """Return the checked frames with boxes as fractions of the image size."""
     import cv2
     ext = os.path.splitext(filename or "")[1].lower()
@@ -61,7 +61,7 @@ def detect(data, filename, confidence=0.25):
         raise ValueError("This file could not be read.")
     out = []
     for at, img in frames:
-        r = _load().predict(img, conf=confidence, imgsz=960, verbose=False, device="cpu")[0]
+        r = _load().predict(img, conf=confidence, imgsz=960, verbose=False, device=device)[0]
         h, w = img.shape[:2]
         boxes = [{"confidence": round(float(b.conf), 2),
                   "box": [round(float(v) / s, 4) for v, s in zip(b.xyxy[0].tolist(), (w, h, w, h))]}
