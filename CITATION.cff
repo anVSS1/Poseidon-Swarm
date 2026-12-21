@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: Poseidon Swarm
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+authors:
+  - given-names: Anass
+    family-names: Ouzaouit
+    orcid: "https://orcid.org/0009-0003-6187-3120"
+repository-code: "https://github.com/anVSS1/Poseidon-Swarm"
+url: "https://github.com/anVSS1/Poseidon-Swarm"
+abstract: "Simulated maritime search-and-rescue control room coordinating three drones and two rescue boats with live weather, drift forecasting, safety rules, and mission replay."
+keywords:
+  - maritime-search-and-rescue
+  - multi-agent-systems
+  - reinforcement-learning
+  - simulation
+  - uav-usv
+license: MIT
+version: 2.1.0
+date-released: "2026-12-20"
