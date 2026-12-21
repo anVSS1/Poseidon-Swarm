@@ -8,6 +8,7 @@ authors:
     orcid: "https://orcid.org/0009-0003-6187-3120"
 repository-code: "https://github.com/anVSS1/Poseidon-Swarm"
 url: "https://github.com/anVSS1/Poseidon-Swarm"
+doi: "10.5281/zenodo.25467137"
 abstract: "Simulated maritime search-and-rescue control room coordinating three drones and two rescue boats with live weather, drift forecasting, safety rules, and mission replay."
 keywords:
   - maritime-search-and-rescue

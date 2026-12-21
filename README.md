@@ -135,3 +135,7 @@ coastal towns by [GeoNames](https://www.geonames.org) (CC BY 4.0).
 
 This project began as a master's thesis by Anass Ouzaouit at Chouaib Doukkali University, El Jadida, and has been
 substantially rebuilt since. The results here replace the ones in the thesis.
+
+## Citation
+
+If you use Poseidon Swarm in your work, please cite it using the DOI [10.5281/zenodo.25467137](https://doi.org/10.5281/zenodo.25467137) or the metadata in [CITATION.cff](CITATION.cff). [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25467137.svg)](https://doi.org/10.5281/zenodo.25467137)
